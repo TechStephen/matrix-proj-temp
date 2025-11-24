@@ -1,0 +1,35 @@
+# Optional: you can still define inputs for the top-level pipeline if you
+# want to parametrize it when triggered by another pipeline or from UI.
+# Not required just to use include:inputs.
+# spec:
+#   inputs:
+#     environments:
+#       type: array
+#       description: "List of environments to deploy (e.g. dev, qa, staging, prod)"
+
+# Define Stages
+stages:
+  - init
+  - plan
+  - apply
+
+# Define Variables
+variables:
+  TF_ROOT: "$CI_PROJECT_DIR"
+  TFVARS_DIR: "${CI_PROJECT_DIR}/modules/tfvars"
+
+# Include the matrix pipeline template with specific inputs
+include:
+  - local: ".gitlab/ci/matrix-pipeline.yml"
+    inputs:
+      matrix:
+        - ENV: [dev, qa, staging]
+          REGION: [us-east-1, us-west-2]
+
+  # Example: second domain, same matrix but different tfvars dir
+  # You’d usually point this at a different template OR override TFVARS_DIR via variables
+  # - local: ".gitlab/ci/another-domain/matrix-pipeline.yml"
+  #   inputs:
+  #     matrix:
+  #      - ENV: [dev, qa, staging]
+  #        REGION: [us-east-1, us-west-2]

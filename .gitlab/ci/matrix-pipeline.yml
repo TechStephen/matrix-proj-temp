@@ -1,0 +1,112 @@
+spec:
+  inputs:
+    matrix_envs:
+      type: array
+      description: "List of environments (e.g. dev, qa, staging)"
+    matrix_regions:
+      type: array
+      description: "List of regions (e.g. us-east-1, us-west-2)"
+---
+# ↑ required when the same file also defines jobs
+
+# Define Variables
+variables:
+  TF_ROOT: "$CI_PROJECT_DIR"
+  TFVARS_DIR: "${CI_PROJECT_DIR}/modules/tfvars"
+
+# Define Stages
+stages:
+  - init
+  - plan
+  - apply
+
+# Template that defines the matrix once
+.tf_matrix:
+  parallel:
+    matrix:
+      - ENV: $[[ inputs.matrix_envs ]]
+        REGION: $[[ inputs.matrix_regions ]]
+
+# Pipeline Jobs/Stages Start Here
+
+# ----------------- INIT -----------------
+init:
+  extends: .tf_matrix
+  image:
+    name: hashicorp/terraform:1.6.0
+    entrypoint: [""]
+  stage: init
+  script: |
+    set -euo pipefail
+
+    # derive TFVARS_NAME from ENV+REGION for each matrix job
+    TFVARS_NAME="${ENV}-${REGION}"
+
+    echo "Init for ENV=${ENV}, REGION=${REGION}, TFVARS_NAME=${TFVARS_NAME}"
+
+    TFVARS_FILE="${TFVARS_DIR}/${TFVARS_NAME}.tfvars"
+    if [ ! -f "$TFVARS_FILE" ]; then
+      echo "tfvars not found: $TFVARS_FILE" && exit 1
+    fi
+
+    cd "$TF_ROOT"
+    terraform init ${TF_OPTS}
+    terraform workspace select "${TFVARS_NAME}" || terraform workspace new "${TFVARS_NAME}"
+    cd - > /dev/null
+
+# ----------------- PLAN -----------------
+plan:
+  extends: .tf_matrix
+  image:
+    name: hashicorp/terraform:1.6.0
+    entrypoint: [""]
+  stage: plan
+  needs:
+    - job: init
+      artifacts: false
+  script: |
+    set -euo pipefail
+
+    TFVARS_NAME="${ENV}-${REGION}"
+    TFVARS_FILE="${TFVARS_DIR}/${TFVARS_NAME}.tfvars"
+
+    cd "$TF_ROOT"
+    terraform init ${TF_OPTS}
+    terraform workspace select "${TFVARS_NAME}"
+
+    mkdir -p "${CI_PROJECT_DIR}/build/plans"
+    terraform plan ${TF_OPTS} \
+      -var-file="$TFVARS_FILE" \
+      -out="${CI_PROJECT_DIR}/build/plans/${TFVARS_NAME}.tfplan"
+
+    cd - > /dev/null
+
+  artifacts:
+    paths:
+      - build/plans/*.tfplan
+    expire_in: 1 day
+
+# ----------------- APPLY -----------------
+apply:
+  extends: .tf_matrix
+  image:
+    name: hashicorp/terraform:1.6.0
+    entrypoint: [""]
+  stage: apply
+  needs:
+    - job: plan
+  when: manual
+  script: |
+    set -euo pipefail
+
+    TFVARS_NAME="${ENV}-${REGION}"
+
+    cd "$TF_ROOT"
+    terraform init ${TF_OPTS}
+    terraform workspace select "${TFVARS_NAME}"
+    terraform apply ${TF_OPTS} "${CI_PROJECT_DIR}/build/plans/${TFVARS_NAME}.tfplan"
+
+  artifacts:
+    when: on_failure
+    paths:
+      - build/plans/*.tfplan
